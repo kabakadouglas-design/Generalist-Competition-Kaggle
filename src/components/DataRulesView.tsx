@@ -6,6 +6,7 @@ import {
   downloadKaggleAgentPy,
   downloadKaggleNotebookIpynb,
   generateKaggleAgentPy,
+  generateKaggleNotebookIpynb,
 } from '../agent/kaggleAgentTemplate';
 
 interface DataRulesViewProps {
@@ -19,7 +20,8 @@ export const DataRulesView: React.FC<DataRulesViewProps> = ({
   onPlayGame,
   onLoadStarter,
 }) => {
-  const [copiedCell, setCopiedCell] = useState<'none' | 'server' | 'writefile'>('none');
+  const [copiedCell, setCopiedCell] = useState<'none' | 'server' | 'writefile' | 'ipynb'>('none');
+  const [showFullCode, setShowFullCode] = useState(false);
 
   const practiceGames: GameSpec[] = ALL_GAMES.filter((g) =>
     PRACTICE_GAME_IDS.has(g.id)
@@ -33,17 +35,33 @@ export const DataRulesView: React.FC<DataRulesViewProps> = ({
     downloadKaggleNotebookIpynb(agentConfig);
   };
 
-  const handleCopyText = async (kind: 'server' | 'writefile') => {
+  const handleCopyText = async (kind: 'server' | 'writefile' | 'ipynb') => {
     const text =
       kind === 'server'
         ? `from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\nserver = GGAInferenceServer()\nserver.run()`
+        : kind === 'ipynb'
+        ? generateKaggleNotebookIpynb(agentConfig)
         : `%%writefile /kaggle/working/agent.py\n${generateKaggleAgentPy(agentConfig)}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCell(kind);
       setTimeout(() => setCopiedCell('none'), 2000);
     } catch {
-      setCopiedCell('none');
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        setCopiedCell(kind);
+        setTimeout(() => setCopiedCell('none'), 2000);
+      } catch {
+        setShowFullCode(true);
+      } finally {
+        document.body.removeChild(ta);
+      }
     }
   };
 
@@ -197,8 +215,34 @@ private_mean = mean(16 private games)`}
               <Copy className="w-3.5 h-3.5" />
               <span>{copiedCell === 'server' ? 'Copied Cell 2 (Server)' : 'Copy Cell 2 (Server)'}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => handleCopyText('ipynb')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>{copiedCell === 'ipynb' ? 'Copied .ipynb' : 'Copy .ipynb'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFullCode((v) => !v)}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              {showFullCode ? 'Hide Cell 1 Code' : 'View Cell 1 Code'}
+            </button>
           </div>
         </div>
+
+        {showFullCode && (
+          <textarea
+            readOnly
+            aria-label="Full Kaggle Cell 1 code"
+            value={`%%writefile /kaggle/working/agent.py\n${generateKaggleAgentPy(agentConfig)}`}
+            rows={14}
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full font-mono text-[11px] leading-relaxed bg-slate-950 text-slate-100 p-4 rounded-lg border border-slate-800"
+          />
+        )}
 
         <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-700">
           <li className="border border-slate-200 rounded-lg p-3 bg-slate-50/60">
@@ -239,6 +283,25 @@ from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer
 server = GGAInferenceServer()
 server.run()`}
           </pre>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-600 pt-1">
+          <div className="border border-slate-200 rounded-lg p-3">
+            <div className="font-mono font-semibold text-slate-900">gga/</div>
+            <p className="mt-0.5">Agent interface (gga.protocol) & local runner (gga.game).</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3">
+            <div className="font-mono font-semibold text-slate-900">kaggle_evaluation/</div>
+            <p className="mt-0.5">GGAInferenceServer entrypoint used for submission rerun.</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3">
+            <div className="font-mono font-semibold text-slate-900">assets/</div>
+            <p className="mt-0.5">The 4 distributed sample games for local testing.</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3">
+            <div className="font-mono font-semibold text-slate-900">kit/</div>
+            <p className="mt-0.5">Offline Playwright/Chromium & compressed-tensors wheels.</p>
+          </div>
         </div>
       </section>
 

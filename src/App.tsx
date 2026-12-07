@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { ALL_GAMES, GENRES } from './games/registry';
 import { AGENT_PRESETS } from './agent/UnifiedOfflineAgent';
+import { downloadKaggleNotebookIpynb } from './agent/kaggleAgentTemplate';
 import {
   computeGenreBreakdown,
   computeSplitMeans,
@@ -205,7 +207,7 @@ export default function App() {
                     One offline agent across 32 browser games and 10 genres.
                   </h1>
                   <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
-                    Games run continuously at 60Hz without pausing while your agent thinks. Observe raw screen frames and short briefs, balance fast reflex action with rolling planning, and adapt to ongoing changes.
+                    Games keep running without pausing (20 FPS / 200 ms GGA decision cadence). Observe raw viewport frames and short briefs, balance fast reflex control with rolling planning, and adapt to ongoing changes.
                   </p>
                 </div>
 
@@ -225,6 +227,14 @@ export default function App() {
                     className="px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Read Data & Rules
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadKaggleNotebookIpynb(agentConfig)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download gga-submission.ipynb</span>
                   </button>
                 </div>
               </div>

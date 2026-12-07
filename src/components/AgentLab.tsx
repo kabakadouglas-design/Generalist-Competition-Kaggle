@@ -90,7 +90,7 @@ export const AgentLab: React.FC<AgentLabProps> = ({
             Offline Agent Architecture & Policy Lab
           </h2>
           <p className="mt-1.5 text-sm sm:text-base text-slate-600 max-w-2xl">
-            Configure one generalist policy that runs locally inside the browser at 60Hz with zero network calls or turn-based pausing.
+            Configure one generalist offline policy across all 32 games with zero network calls or turn-based pausing (200 ms Kaggle GGA decision cadence).
           </p>
         </div>
         <button

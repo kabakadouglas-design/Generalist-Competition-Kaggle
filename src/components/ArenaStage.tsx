@@ -498,7 +498,7 @@ export const ArenaStage: React.FC<ArenaStageProps> = ({
                     className="w-24 h-[60px] rounded border border-slate-300 bg-slate-950 shrink-0"
                   />
                   <div className="text-[11px] text-slate-600 leading-snug">
-                    Downsampled 64×40 RGB frame + motion & brief parsed locally at 60Hz.
+                    Downsampled 64×40 RGB frame + motion & brief parsed locally in real time.
                   </div>
                 </div>
               )}

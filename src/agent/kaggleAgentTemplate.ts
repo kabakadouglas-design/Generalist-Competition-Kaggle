@@ -17,6 +17,7 @@ Generated from PolyPlay 32 config: ${config.name}
 
 from __future__ import annotations
 
+import base64
 import io
 import math
 from typing import Any
@@ -49,6 +50,7 @@ class Agent:
         self.prev_targets: list[tuple[float, float]] = []
         self.prev_hazards: list[tuple[float, float]] = []
         self.last_move_vec: tuple[int, int] = (0, 0)
+        self.active_key_down: str | None = None
         self.refused_tools: set[str] = set()
         self.refused_keys: set[str] = set()
         self.stagnant_steps = 0
@@ -62,6 +64,11 @@ class Agent:
         if isinstance(raw_image, Image.Image):
             img = raw_image.convert("RGB").resize((target_w, target_h), Image.Resampling.BILINEAR)
             return np.asarray(img, dtype=np.float32)
+        if isinstance(raw_image, memoryview):
+            raw_image = bytes(raw_image)
+        if isinstance(raw_image, str):
+            b64 = raw_image.split(",", 1)[-1]
+            raw_image = base64.b64decode(b64)
         if isinstance(raw_image, (bytes, bytearray)):
             img = Image.open(io.BytesIO(raw_image)).convert("RGB").resize((target_w, target_h), Image.Resampling.BILINEAR)
             return np.asarray(img, dtype=np.float32)
@@ -80,16 +87,39 @@ class Agent:
             return obj.get(key, default)
         return getattr(obj, key, default)
 
-    def _tool_props(self, tools: list[ToolSpec]) -> dict[str, set[str]]:
+    def _tool_props(self, tools: list[ToolSpec]) -> tuple[dict[str, set[str]], dict[str, dict[str, tuple[float | None, float | None]]]]:
         schemas: dict[str, set[str]] = {}
+        bounds: dict[str, dict[str, tuple[float | None, float | None]]] = {}
         for t in tools:
             name = str(self._get_field(t, "name", "") or "")
             if not name:
                 continue
-            params = self._get_field(t, "parameters", None) or self._get_field(t, "schema", None) or {}
+            params = (
+                self._get_field(t, "parameters", None)
+                or self._get_field(t, "input_schema", None)
+                or self._get_field(t, "params_schema", None)
+                or self._get_field(t, "json_schema", None)
+                or self._get_field(t, "schema", None)
+                or {}
+            )
             props = self._get_field(params, "properties", {}) or {}
-            schemas[name] = set(props.keys()) if isinstance(props, dict) else set()
-        return schemas
+            if isinstance(props, dict):
+                schemas[name] = set(props.keys())
+                bmap: dict[str, tuple[float | None, float | None]] = {}
+                for pk, pspec in props.items():
+                    if isinstance(pspec, dict):
+                        mn = pspec.get("minimum")
+                        mx = pspec.get("maximum")
+                        if mn is not None or mx is not None:
+                            bmap[pk] = (
+                                float(mn) if mn is not None else None,
+                                float(mx) if mx is not None else None,
+                            )
+                bounds[name] = bmap
+            else:
+                schemas[name] = set()
+                bounds[name] = {}
+        return schemas, bounds
 
     def _parse_brief(self, info: Any) -> dict[str, Any]:
         desc = str(self._get_field(info, "description", "") or "")
@@ -101,7 +131,10 @@ class Agent:
         move_y = has_arrows or any(k in text for k in ("up", "down", "w/s", "vertical", "thrust", "move"))
         jump = any(k in text for k in ("jump", "leap", "hop", "flip"))
         fire = any(k in text for k in ("fire", "shoot", "attack", "laser", "detonate", "blast"))
-        mouse_click = any(k in text for k in ("click", "tap", "select", "drag", "aim", "mouse", "pointer"))
+        mouse_drag = any(k in text for k in ("drag", "swipe", "sling", "pull"))
+        mouse_scroll = any(k in text for k in ("scroll", "wheel", "zoom"))
+        mouse_move = any(k in text for k in ("hover", "cursor", "mouse", "aim"))
+        mouse_click = any(k in text for k in ("click", "tap", "select", "aim", "mouse", "pointer"))
         use_wasd = "wasd" in text and "arrow" not in text
 
         return {
@@ -109,6 +142,9 @@ class Agent:
             "move_y": move_y,
             "jump": jump,
             "fire": fire,
+            "mouse_drag": mouse_drag,
+            "mouse_scroll": mouse_scroll,
+            "mouse_move": mouse_move,
             "mouse_click": mouse_click,
             "key_left": "a" if use_wasd else "ArrowLeft",
             "key_right": "d" if use_wasd else "ArrowRight",
@@ -251,14 +287,25 @@ class Agent:
         return (px, py, svx, svy), targets_with_vel, hazards_with_vel
 
     def _safe_action(
-        self, tool: str, params: dict[str, Any], schemas: dict[str, set[str]]
+        self,
+        tool: str,
+        params: dict[str, Any],
+        schemas: dict[str, set[str]],
+        bounds: dict[str, dict[str, tuple[float | None, float | None]]],
     ) -> Action:
         if tool in schemas and tool not in self.refused_tools:
             allowed_keys = schemas[tool]
-            if allowed_keys:
-                filtered = {k: v for k, v in params.items() if k in allowed_keys}
-            else:
-                filtered = params
+            filtered = {k: v for k, v in params.items() if k in allowed_keys} if allowed_keys else dict(params)
+            bmap = bounds.get(tool, {})
+            for k, val in list(filtered.items()):
+                if k in bmap and isinstance(val, (int, float)) and not isinstance(val, bool):
+                    mn, mx = bmap[k]
+                    clamped = float(val)
+                    if mn is not None:
+                        clamped = max(mn, clamped)
+                    if mx is not None:
+                        clamped = min(mx, clamped)
+                    filtered[k] = int(round(clamped)) if isinstance(val, int) else clamped
             return Action(tool=tool, params=filtered)
         if "skip" in schemas:
             return Action(tool="skip", params={})
@@ -292,7 +339,7 @@ class Agent:
             self.prev_step_elapsed = elapsed
             self.tick += 1
 
-            schemas = self._tool_props(tools)
+            schemas, bounds = self._tool_props(tools)
             width = int(self._get_field(info, "width", 640) or 640)
             height = int(self._get_field(info, "height", 400) or 400)
 
@@ -359,10 +406,31 @@ class Agent:
                     best_u = u
                     best_target = (ptx, pty)
 
-            # Pointer / mouse games (when pointer-only OR keyboard unavailable)
-            kb_available = ("hold_keys" in schemas and "hold_keys" not in self.refused_tools) or (
-                "press_key" in schemas and "press_key" not in self.refused_tools
+            # Pointer / drag / move games (when pointer-only OR keyboard unavailable)
+            kb_available = any(
+                k in schemas and k not in self.refused_tools
+                for k in ("hold_keys", "sequence", "press_key", "key_down")
             )
+            if (
+                aff["mouse_drag"]
+                and "drag" in schemas
+                and "drag" not in self.refused_tools
+                and best_target is not None
+                and not aff["move_x"]
+            ):
+                sx = max(1, min(width - 2, int(round(px * width))))
+                sy = max(1, min(height - 2, int(round(py * height))))
+                ex = max(1, min(width - 2, int(round(best_target[0] * width))))
+                ey = max(1, min(height - 2, int(round(best_target[1] * height))))
+                drag_params = {
+                    "x": sx, "y": sy, "to_x": ex, "to_y": ey,
+                    "start_x": sx, "start_y": sy, "end_x": ex, "end_y": ey,
+                    "x1": sx, "y1": sy, "x2": ex, "y2": ey,
+                }
+                if schemas["drag"]:
+                    return self._safe_action("drag", drag_params, schemas, bounds)
+                return self._safe_action("drag", {"start_x": sx, "start_y": sy, "end_x": ex, "end_y": ey}, schemas, bounds)
+
             use_click = (
                 "click" in schemas
                 and "click" not in self.refused_tools
@@ -374,9 +442,20 @@ class Agent:
                     0.2 + (((self.tick * 5) % 6 + 1) / 7.0) * 0.6,
                     0.25 + (((self.tick // 3) % 4 + 1) / 5.0) * 0.55,
                 )
-                cx = max(2, min(width - 2, int(round(tx * width))))
-                cy = max(2, min(height - 2, int(round(ty * height))))
-                return self._safe_action("click", {"x": cx, "y": cy, "button": "left"}, schemas)
+                cx = max(0, min(width - 1, int(round(tx * width))))
+                cy = max(0, min(height - 1, int(round(ty * height))))
+                return self._safe_action("click", {"x": cx, "y": cy, "button": "left"}, schemas, bounds)
+
+            if aff["mouse_scroll"] and "scroll" in schemas and "scroll" not in self.refused_tools and not kb_available:
+                cx = max(0, min(width - 1, int(round((best_target[0] if best_target else 0.5) * width))))
+                cy = max(0, min(height - 1, int(round((best_target[1] if best_target else 0.5) * height))))
+                dy_scroll = 120 if (self.tick % 2 == 0) else -120
+                return self._safe_action("scroll", {"x": cx, "y": cy, "delta_x": 0, "delta_y": dy_scroll}, schemas, bounds)
+
+            if aff["mouse_move"] and "move" in schemas and "move" not in self.refused_tools and best_target is not None and not kb_available:
+                cx = max(0, min(width - 1, int(round(best_target[0] * width))))
+                cy = max(0, min(height - 1, int(round(best_target[1] * height))))
+                return self._safe_action("move", {"x": cx, "y": cy}, schemas, bounds)
 
             # 9-heading TTC keyboard selection with moving hazard & trail awareness
             dirs = (-1, 0, 1)
@@ -447,14 +526,32 @@ class Agent:
 
             # Slight >200ms hold duration avoids micro-gaps between 200ms GGA decision frames
             if len(keys) >= 1 and "hold_keys" in schemas and "hold_keys" not in self.refused_tools:
-                return self._safe_action("hold_keys", {"keys": keys, "duration_ms": 240}, schemas)
+                hk_params: dict[str, Any] = {"keys": keys}
+                if not schemas["hold_keys"] or "duration_ms" in schemas["hold_keys"]:
+                    hk_params["duration_ms"] = 240
+                elif "duration" in schemas["hold_keys"]:
+                    hk_params["duration"] = 240
+                elif "ms" in schemas["hold_keys"]:
+                    hk_params["ms"] = 240
+                return self._safe_action("hold_keys", hk_params, schemas, bounds)
             if len(keys) >= 1 and "sequence" in schemas and "sequence" not in self.refused_tools:
                 steps = [{"tool": "hold_keys", "params": {"keys": keys, "duration_ms": 220}}]
-                return self._safe_action("sequence", {"steps": steps}, schemas)
+                return self._safe_action("sequence", {"steps": steps}, schemas, bounds)
             if len(keys) >= 1 and "press_key" in schemas and "press_key" not in self.refused_tools:
-                return self._safe_action("press_key", {"key": keys[0]}, schemas)
+                return self._safe_action("press_key", {"key": keys[0]}, schemas, bounds)
+            if len(keys) >= 1 and "key_down" in schemas and "key_down" not in self.refused_tools:
+                if self.active_key_down and self.active_key_down != keys[0] and "key_up" in schemas:
+                    old_k = self.active_key_down
+                    self.active_key_down = None
+                    return self._safe_action("key_up", {"key": old_k}, schemas, bounds)
+                self.active_key_down = keys[0]
+                return self._safe_action("key_down", {"key": keys[0]}, schemas, bounds)
+            if self.active_key_down and "key_up" in schemas and "key_up" not in self.refused_tools:
+                old_k = self.active_key_down
+                self.active_key_down = None
+                return self._safe_action("key_up", {"key": old_k}, schemas, bounds)
 
-            return self._safe_action("skip", {}, schemas)
+            return self._safe_action("skip", {}, schemas, bounds)
         except Exception:
             return Action(tool="skip", params={})
 `;
