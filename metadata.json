@@ -1,0 +1,6 @@
+{
+  "name": "PolyPlay 32",
+  "description": "Real-time offline generalist game-playing agent arena across 32 browser games in 10 genres.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
