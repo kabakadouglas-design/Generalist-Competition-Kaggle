@@ -25,7 +25,17 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from gga.protocol import Action, Observation, ToolSpec
+try:
+    from gga.protocol import Action, Observation, ToolSpec
+except ModuleNotFoundError:
+    from pathlib import Path as _Path
+    import sys as _sys
+
+    for _p in _Path("/kaggle/input").rglob("protocol.py"):
+        if _p.parent.name == "gga":
+            _sys.path.insert(0, str(_p.parents[1]))
+            break
+    from gga.protocol import Action, Observation, ToolSpec
 
 
 class Agent:
@@ -61,8 +71,9 @@ class Agent:
     def _decode_rgb(self, raw_image: Any, target_w: int = 64, target_h: int = 40) -> np.ndarray:
         if raw_image is None:
             return np.zeros((target_h, target_w, 3), dtype=np.float32)
+        resampling = getattr(Image, "Resampling", Image).BILINEAR
         if isinstance(raw_image, Image.Image):
-            img = raw_image.convert("RGB").resize((target_w, target_h), Image.Resampling.BILINEAR)
+            img = raw_image.convert("RGB").resize((target_w, target_h), resampling)
             return np.asarray(img, dtype=np.float32)
         if isinstance(raw_image, memoryview):
             raw_image = bytes(raw_image)
@@ -70,12 +81,12 @@ class Agent:
             b64 = raw_image.split(",", 1)[-1]
             raw_image = base64.b64decode(b64)
         if isinstance(raw_image, (bytes, bytearray)):
-            img = Image.open(io.BytesIO(raw_image)).convert("RGB").resize((target_w, target_h), Image.Resampling.BILINEAR)
+            img = Image.open(io.BytesIO(raw_image)).convert("RGB").resize((target_w, target_h), resampling)
             return np.asarray(img, dtype=np.float32)
         arr = np.asarray(raw_image, dtype=np.float32)
         if arr.ndim == 3 and arr.shape[2] >= 3:
             pil = Image.fromarray(np.clip(arr[:, :, :3], 0, 255).astype(np.uint8)).resize(
-                (target_w, target_h), Image.Resampling.BILINEAR
+                (target_w, target_h), resampling
             )
             return np.asarray(pil, dtype=np.float32)
         return np.zeros((target_h, target_w, 3), dtype=np.float32)
@@ -183,7 +194,7 @@ class Agent:
 
         # Color + contrast segmentation (matches calibrated perceptual thresholds)
         player_mask = ((b > 165) & (r < 145)) | ((b - bg[2] > 50) & (b > r + 30) & (b > g + 10))
-        hazard_mask = ((r > 170) & (g < 110) & (b < 115)) | ((r - bg[0] > 55) & (r > g + 38) & (r > b + 38))
+        hazard_mask = ((r > 170) & (g < 110) & (b < 115)) | ((r - bg[0] > 55) & (r > g + 72) & (r > b + 48))
         target_mask = (
             ((r > 175) & (g > 130) & (b < 110))
             | ((g > 145) & (r < 100) & (b < 165))
@@ -325,7 +336,7 @@ class Agent:
                 brief_changed
                 or self.last_elapsed_s is None
                 or elapsed < self.last_elapsed_s - 0.5
-                or (elapsed < 0.25 and self.tick > 1)
+                or (elapsed < 0.25 and self.last_elapsed_s >= 0.25)
             ):
                 if self.tick > 0:
                     self._reset_episode()
@@ -347,11 +358,11 @@ class Agent:
             last_act = self._get_field(obs, "last_action", None)
             if last_act is not None:
                 accepted = self._get_field(last_act, "accepted", True)
+                refused_reason = str(self._get_field(last_act, "reason", "") or self._get_field(last_act, "error", "") or "")
                 refused_flag = (
                     accepted is False
                     or bool(self._get_field(last_act, "refused", None))
-                    or bool(self._get_field(last_act, "error", None))
-                    or bool(self._get_field(last_act, "reason", None))
+                    or bool(refused_reason)
                     or self._get_field(last_act, "status", "") == "refused"
                 )
                 if refused_flag:
@@ -359,6 +370,13 @@ class Agent:
                     prev_params = self._get_field(last_act, "params", {}) or {}
                     if isinstance(prev_params, dict) and "key" in prev_params:
                         self.refused_keys.add(str(prev_params["key"]))
+                    elif (
+                        isinstance(prev_params, dict)
+                        and isinstance(prev_params.get("keys"), list)
+                        and len(prev_params["keys"]) == 1
+                        and "key" in refused_reason.lower()
+                    ):
+                        self.refused_keys.add(str(prev_params["keys"][0]))
                     elif prev_tool and str(prev_tool) not in ("click", "move", "skip"):
                         self.refused_tools.add(str(prev_tool))
 
@@ -392,9 +410,30 @@ class Agent:
             # Choose highest-utility predicted target minus hazard proximity risk
             best_target: tuple[float, float] | None = None
             best_u = -1e9
+            intercept_x_only = aff["move_x"] and not aff["move_y"] and not aff["fire"]
+            intercept_y_only = aff["move_y"] and not aff["move_x"] and not aff["fire"]
             for idx, (tx, ty, vx, vy) in enumerate(targets):
-                ptx = min(0.96, max(0.04, tx + vx * self.eff_horizon * 0.42))
-                pty = min(0.96, max(0.06, ty + vy * self.eff_horizon * 0.42))
+                if intercept_x_only and vy > 0.04 and py > ty:
+                    t_hit = max(0.05, min(1.2, (py - ty) / max(0.05, vy)))
+                    ptx = tx + vx * t_hit
+                    if ptx < 0.04:
+                        ptx = 0.08 - ptx
+                    elif ptx > 0.96:
+                        ptx = 1.92 - ptx
+                    ptx = min(0.96, max(0.04, ptx))
+                    pty = py
+                elif intercept_y_only and abs(vx) > 0.04 and ((px - tx) * vx > 0):
+                    t_hit = max(0.05, min(1.2, abs(px - tx) / max(0.05, abs(vx))))
+                    pty = ty + vy * t_hit
+                    if pty < 0.08:
+                        pty = 0.16 - pty
+                    elif pty > 0.96:
+                        pty = 1.92 - pty
+                    ptx = px
+                    pty = min(0.96, max(0.08, pty))
+                else:
+                    ptx = min(0.96, max(0.04, tx + vx * self.eff_horizon * 0.42))
+                    pty = min(0.96, max(0.06, ty + vy * self.eff_horizon * 0.42))
                 dist = math.hypot(ptx - px, pty - py)
                 risk = sum(
                     max(0.0, 0.14 - math.hypot(ptx - hx, pty - hy)) * 8.0 * self.eff_caution
@@ -482,10 +521,12 @@ class Agent:
                         if cdx * pvx + cdy * pvy < -0.04:
                             continue
 
-                    score = (cdx * ux + cdy * uy) * (1.0 + self.eff_aggression * 0.65)
+                    step_mag = math.hypot(cdx, cdy) or 1.0
+                    nx, ny = cdx / step_mag, cdy / step_mag
+                    score = (nx * ux + ny * uy) * (1.0 + self.eff_aggression * 0.65)
                     for t_look in (0.10, 0.22, 0.35):
-                        sx = px + cdx * 0.28 * t_look
-                        sy = py + cdy * 0.28 * t_look
+                        sx = px + nx * 0.28 * t_look
+                        sy = py + ny * 0.28 * t_look
                         if sx < 0.04 or sx > 0.96 or sy < 0.08 or sy > 0.96:
                             score -= (6.5 if has_trail_risk else 2.5) / (t_look + 0.1)
                         for hx, hy, hvx, hvy in hazards:
@@ -572,6 +613,30 @@ export function generateKaggleNotebookIpynb(config: AgentConfig): string {
   const agentPy = generateKaggleAgentPy(config);
   const cell1Lines = ['%%writefile /kaggle/working/agent.py\n', ...agentPy.split('\n').map((l, i, arr) => (i < arr.length - 1 ? `${l}\n` : l))];
   const cell2Lines = [
+    'import os\n',
+    'from pathlib import Path\n',
+    'import sys\n',
+    '\n',
+    'if Path("/kaggle/working").exists():\n',
+    '    os.chdir("/kaggle/working")\n',
+    '    if "/kaggle/working" not in sys.path:\n',
+    '        sys.path.insert(0, "/kaggle/working")\n',
+    '\n',
+    'try:\n',
+    '    import kaggle_evaluation.gga.gga_inference_server  # noqa: F401\n',
+    'except ModuleNotFoundError:\n',
+    '    for _p in Path("/kaggle/input").rglob("gga_inference_server.py"):\n',
+    '        if _p.parent.name == "gga" and _p.parent.parent.name == "kaggle_evaluation":\n',
+    '            sys.path.insert(0, str(_p.parents[2]))\n',
+    '            break\n',
+    '    else:\n',
+    '        for _p in Path("/kaggle/input").rglob("protocol.py"):\n',
+    '            if _p.parent.name == "gga":\n',
+    '                sys.path.insert(0, str(_p.parents[1]))\n',
+    '                break\n',
+    '        else:\n',
+    '            raise RuntimeError("Generalist Gaming Agent competition input is not attached. Click + Add Input -> Competitions -> Generalist Gaming Agent.")\n',
+    '\n',
     'from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\n',
     '\n',
     'server = GGAInferenceServer()\n',

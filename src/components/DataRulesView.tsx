@@ -38,7 +38,7 @@ export const DataRulesView: React.FC<DataRulesViewProps> = ({
   const handleCopyText = async (kind: 'server' | 'writefile' | 'ipynb') => {
     const text =
       kind === 'server'
-        ? `from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\nserver = GGAInferenceServer()\nserver.run()`
+        ? `import os\nfrom pathlib import Path\nimport sys\nif Path("/kaggle/working").exists():\n    os.chdir("/kaggle/working")\n    if "/kaggle/working" not in sys.path:\n        sys.path.insert(0, "/kaggle/working")\ntry:\n    import kaggle_evaluation.gga.gga_inference_server\nexcept ModuleNotFoundError:\n    for _p in Path("/kaggle/input").rglob("gga_inference_server.py"):\n        if _p.parent.name == "gga" and _p.parent.parent.name == "kaggle_evaluation":\n            sys.path.insert(0, str(_p.parents[2]))\n            break\nfrom kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\nserver = GGAInferenceServer()\nserver.run()`
         : kind === 'ipynb'
         ? generateKaggleNotebookIpynb(agentConfig)
         : `%%writefile /kaggle/working/agent.py\n${generateKaggleAgentPy(agentConfig)}`;
@@ -246,9 +246,9 @@ private_mean = mean(16 private games)`}
 
         <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-700">
           <li className="border border-slate-200 rounded-lg p-3 bg-slate-50/60">
-            <div className="font-semibold text-slate-900">1. Create Competition Notebook</div>
+            <div className="font-semibold text-slate-900">1. Create & Attach Competition</div>
             <p className="mt-1 text-slate-600">
-              In Kaggle Submit, click Create Notebook (links the Generalist Gaming Agent dataset automatically).
+              In Kaggle Submit, click Create Notebook. If Input says No input attached, click + Add Input → Competitions → Generalist Gaming Agent.
             </p>
           </li>
           <li className="border border-slate-200 rounded-lg p-3 bg-slate-50/60">
@@ -278,7 +278,21 @@ pip install playwright==1.60.0 pillow && playwright install chromium
 GGA_HEADLESS=1 python -m gga.game --game off_line --agent agent.py --minutes 1`}
           </pre>
           <pre className="text-[11px] font-mono bg-slate-950 text-slate-200 p-4 rounded-lg overflow-x-auto">
-{`# Final Kaggle notebook cell (unconditional)
+{`# Final Kaggle notebook cell (unconditional, auto-adds competition path)
+import os
+from pathlib import Path
+import sys
+if Path("/kaggle/working").exists():
+    os.chdir("/kaggle/working")
+    if "/kaggle/working" not in sys.path:
+        sys.path.insert(0, "/kaggle/working")
+try:
+    import kaggle_evaluation.gga.gga_inference_server
+except ModuleNotFoundError:
+    for _p in Path("/kaggle/input").rglob("gga_inference_server.py"):
+        if _p.parent.name == "gga" and _p.parent.parent.name == "kaggle_evaluation":
+            sys.path.insert(0, str(_p.parents[2]))
+            break
 from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer
 server = GGAInferenceServer()
 server.run()`}
