@@ -28,13 +28,20 @@ from PIL import Image
 try:
     from gga.protocol import Action, Observation, ToolSpec
 except ModuleNotFoundError:
+    import os as _os
     from pathlib import Path as _Path
     import sys as _sys
 
-    for _p in _Path("/kaggle/input").rglob("protocol.py"):
-        if _p.parent.name == "gga":
-            _sys.path.insert(0, str(_p.parents[1]))
-            break
+    for _cand in ("/kaggle/input/generalist-gaming-agent", "/kaggle/input/competitions/generalist-gaming-agent"):
+        if _os.path.isdir(_cand) and _cand not in _sys.path:
+            _sys.path.insert(0, _cand)
+    for _r, _d, _f in _os.walk("/kaggle/input", followlinks=True):
+        if "gga" in _d and _r not in _sys.path:
+            _sys.path.insert(0, _r)
+        if "protocol.py" in _f and _os.path.basename(_r) == "gga":
+            _parent = str(_Path(_r).parent)
+            if _parent not in _sys.path:
+                _sys.path.insert(0, _parent)
     from gga.protocol import Action, Observation, ToolSpec
 
 
@@ -622,22 +629,34 @@ export function generateKaggleNotebookIpynb(config: AgentConfig): string {
     '    if "/kaggle/working" not in sys.path:\n',
     '        sys.path.insert(0, "/kaggle/working")\n',
     '\n',
-    'try:\n',
-    '    import kaggle_evaluation.gga.gga_inference_server  # noqa: F401\n',
-    'except ModuleNotFoundError:\n',
-    '    for _p in Path("/kaggle/input").rglob("gga_inference_server.py"):\n',
-    '        if _p.parent.name == "gga" and _p.parent.parent.name == "kaggle_evaluation":\n',
-    '            sys.path.insert(0, str(_p.parents[2]))\n',
-    '            break\n',
-    '    else:\n',
-    '        for _p in Path("/kaggle/input").rglob("protocol.py"):\n',
-    '            if _p.parent.name == "gga":\n',
-    '                sys.path.insert(0, str(_p.parents[1]))\n',
-    '                break\n',
-    '        else:\n',
-    '            raise RuntimeError("Generalist Gaming Agent competition input is not attached. Click + Add Input -> Competitions -> Generalist Gaming Agent.")\n',
+    '_candidates = [\n',
+    '    "/kaggle/input/generalist-gaming-agent",\n',
+    '    "/kaggle/input/competitions/generalist-gaming-agent",\n',
+    ']\n',
+    'for _r, _d, _f in os.walk("/kaggle/input", followlinks=True):\n',
+    '    if "kaggle_evaluation" in _d or "gga" in _d:\n',
+    '        _candidates.append(_r)\n',
+    '    if "gga_inference_server.py" in _f and len(Path(_r).parents) >= 2:\n',
+    '        _candidates.append(str(Path(_r).parents[1]))\n',
+    '    if "protocol.py" in _f and os.path.basename(_r) == "gga":\n',
+    '        _candidates.append(str(Path(_r).parent))\n',
+    '    for _fn in _f:\n',
+    '        if _fn.endswith(".whl") and ("gga" in _fn or "kaggle_evaluation" in _fn):\n',
+    '            _candidates.append(os.path.join(_r, _fn))\n',
     '\n',
-    'from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\n',
+    'for _c in _candidates:\n',
+    '    if os.path.exists(_c) and _c not in sys.path:\n',
+    '        sys.path.insert(0, _c)\n',
+    '\n',
+    'try:\n',
+    '    from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\n',
+    'except ModuleNotFoundError as _exc:\n',
+    '    _tree = []\n',
+    '    for _r, _d, _f in os.walk("/kaggle/input", followlinks=True):\n',
+    '        _tree.append(f"{_r}: dirs={_d[:6]} files={_f[:6]}")\n',
+    '        if len(_tree) >= 12:\n',
+    '            break\n',
+    '    raise RuntimeError(f"Could not locate kaggle_evaluation ({_exc}). /kaggle/input={_tree}") from _exc\n',
     '\n',
     'server = GGAInferenceServer()\n',
     'server.run()',

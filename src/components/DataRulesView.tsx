@@ -38,7 +38,7 @@ export const DataRulesView: React.FC<DataRulesViewProps> = ({
   const handleCopyText = async (kind: 'server' | 'writefile' | 'ipynb') => {
     const text =
       kind === 'server'
-        ? `import os\nfrom pathlib import Path\nimport sys\nif Path("/kaggle/working").exists():\n    os.chdir("/kaggle/working")\n    if "/kaggle/working" not in sys.path:\n        sys.path.insert(0, "/kaggle/working")\ntry:\n    import kaggle_evaluation.gga.gga_inference_server\nexcept ModuleNotFoundError:\n    for _p in Path("/kaggle/input").rglob("gga_inference_server.py"):\n        if _p.parent.name == "gga" and _p.parent.parent.name == "kaggle_evaluation":\n            sys.path.insert(0, str(_p.parents[2]))\n            break\nfrom kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\nserver = GGAInferenceServer()\nserver.run()`
+        ? `import os\nfrom pathlib import Path\nimport sys\nif Path("/kaggle/working").exists():\n    os.chdir("/kaggle/working")\n    if "/kaggle/working" not in sys.path:\n        sys.path.insert(0, "/kaggle/working")\nfor _r, _d, _f in os.walk("/kaggle/input", followlinks=True):\n    if "kaggle_evaluation" in _d or "gga" in _d:\n        if _r not in sys.path:\n            sys.path.insert(0, _r)\nfrom kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer\nserver = GGAInferenceServer()\nserver.run()`
         : kind === 'ipynb'
         ? generateKaggleNotebookIpynb(agentConfig)
         : `%%writefile /kaggle/working/agent.py\n${generateKaggleAgentPy(agentConfig)}`;
@@ -278,7 +278,7 @@ pip install playwright==1.60.0 pillow && playwright install chromium
 GGA_HEADLESS=1 python -m gga.game --game off_line --agent agent.py --minutes 1`}
           </pre>
           <pre className="text-[11px] font-mono bg-slate-950 text-slate-200 p-4 rounded-lg overflow-x-auto">
-{`# Final Kaggle notebook cell (unconditional, auto-adds competition path)
+{`# Final Kaggle notebook cell (unconditional, symlink-safe path setup)
 import os
 from pathlib import Path
 import sys
@@ -286,13 +286,10 @@ if Path("/kaggle/working").exists():
     os.chdir("/kaggle/working")
     if "/kaggle/working" not in sys.path:
         sys.path.insert(0, "/kaggle/working")
-try:
-    import kaggle_evaluation.gga.gga_inference_server
-except ModuleNotFoundError:
-    for _p in Path("/kaggle/input").rglob("gga_inference_server.py"):
-        if _p.parent.name == "gga" and _p.parent.parent.name == "kaggle_evaluation":
-            sys.path.insert(0, str(_p.parents[2]))
-            break
+for _r, _d, _f in os.walk("/kaggle/input", followlinks=True):
+    if "kaggle_evaluation" in _d or "gga" in _d:
+        if _r not in sys.path:
+            sys.path.insert(0, _r)
 from kaggle_evaluation.gga.gga_inference_server import GGAInferenceServer
 server = GGAInferenceServer()
 server.run()`}
